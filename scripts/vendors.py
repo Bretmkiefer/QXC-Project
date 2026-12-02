@@ -135,6 +135,12 @@ VENDORS = [
 
 VENDOR_BY_KEY = {v["key"]: v for v in VENDORS}
 
+# Not a vendor and never searched for, so it is not in VENDORS: the group for
+# records that name none of the vendors above. A search for a kind of
+# equipment ("router") returns orders that say only "ROUTERS", or that name a
+# brand outside this list. They are shown on their own, not counted as anyone's.
+OTHER = {"key": "other", "label": "Other / Not Named", "group": "Other / Not Named"}
+
 # Product/service code prefixes that mean IT or communications equipment and
 # services: 7x IT hardware/software, Dx IT and telecom services, 58
 # communication equipment, 59 electrical/electronic components, 60 fiber
@@ -189,6 +195,12 @@ COMPUTE_TERMS = re.compile(
 )
 
 _TEXT = {v["key"]: re.compile(v["text"], re.I) for v in VENDORS}
+# The first vendor's name run together with other text ("CISCOHARDWARE",
+# "CISCO47"), which its \b-bounded pattern misses. The lookbehind keeps San
+# Francisco out.
+_FIRST_LOOSE = re.compile(r"(?<!fran)" + re.escape(VENDORS[0]["keywords"][0]), re.I)
+# A description that is blank, or that a spreadsheet replaced with #NAME?.
+_UNREADABLE = re.compile(r"^(?:\s|#NAME\?)*$")
 _EXCLUDE = {v["key"]: [re.compile(p, re.I) for p in v.get("exclude", [])] for v in VENDORS}
 
 DROP_NO_KEYWORD = "keyword not in description"
@@ -235,21 +247,33 @@ def keep_row(vendor: dict, description: str, psc_code="", naics_code="") -> tupl
     return True, ""
 
 
-def tag_vendors(description: str, psc_code="", naics_code="") -> list:
+def tag_vendors(description: str, psc_code="", naics_code="", names="") -> list:
     """Vendor keys for a row that is already in the data, in VENDORS order.
     Used by db/build_db.py to stamp each record for the app's vendor filter.
+    `names` is the company names on the row (recipient, parent) joined with a
+    space.
 
     A vendor other than the first claims the row when its own rules would
     have kept it. The first vendor (Cisco) claims the row when its name is in
-    the description, and also any row nobody else claims: the data began as
-    Cisco's unfiltered keyword results, some of which never spell the name
-    out. An order naming two vendors carries both."""
+    the description. An order naming two vendors carries both.
+
+    A row nobody claims is still the first vendor's when its keyword search
+    would have returned it for a reason other than a clean mention: the name
+    run into other text, the company itself being the seller, or a
+    description that is blank or unreadable (those only exist in the original
+    files, which were that vendor's unfiltered results). Every other
+    unclaimed row is OTHER: it names no vendor on the list."""
     text = description or ""
     first, others = VENDORS[0], VENDORS[1:]
     tags = [v["key"] for v in others
             if _TEXT[v["key"]].search(text) and keep_row(v, text, psc_code, naics_code)[0]]
-    if _TEXT[first["key"]].search(text) or not tags:
+    if _TEXT[first["key"]].search(text):
         tags.insert(0, first["key"])
+    elif not tags:
+        if _FIRST_LOOSE.search(text) or _FIRST_LOOSE.search(names or "") or _UNREADABLE.match(text):
+            tags = [first["key"]]
+        else:
+            tags = [OTHER["key"]]
     return tags
 
 
@@ -289,17 +313,25 @@ if __name__ == "__main__":
         ok = keep == expected
         failed += not ok
         print(f"{'ok  ' if ok else 'FAIL'} {key:10s} {'keep' if keep else 'drop'}  {desc[:70]}" + (f"   [{reason}]" if reason else ""))
-    for desc, psc, naics, expected in [
-        ("CISCO SMARTNET MAINTENANCE", "7A21", "541519", ["cisco"]),
-        ("TO INDUCT AIRCRAFT FOR DEPOT MAINTENANCE", "J015", "488190", ["cisco"]),  # unclaimed -> first vendor
-        ("PALO ALTO NETWORKS PA-3440 FIREWALL", "7G21", "541519", ["palo_alto"]),
-        ("CISCO 9500, PALO ALTO PA-3420, AND HW ACCESSORIES", "7G21", "541519", ["cisco", "palo_alto"]),
-        ("NETWORKING EQUIPMENT ARUBA, JUNIPER DELL", "7K20", "541519", ["juniper", "aruba"]),
-        ("CISCO PHONES FOR VA PALO ALTO HEALTH CARE SYSTEM", "7G21", "541519", ["cisco"]),  # the place, not the vendor
-    ]:
-        got = tag_vendors(desc, psc, naics)
+    tag_samples = [
+        ("CISCO SMARTNET MAINTENANCE", "7A21", "541519", "", ["cisco"]),
+        ("PALO ALTO NETWORKS PA-3440 FIREWALL", "7G21", "541519", "", ["palo_alto"]),
+        ("CISCO 9500, PALO ALTO PA-3420, AND HW ACCESSORIES", "7G21", "541519", "", ["cisco", "palo_alto"]),
+        ("NETWORKING EQUIPMENT ARUBA, JUNIPER DELL", "7K20", "541519", "", ["juniper", "aruba"]),
+        ("CISCO PHONES FOR VA PALO ALTO HEALTH CARE SYSTEM", "7G21", "541519", "", ["cisco"]),  # the place, not the vendor
+        # Unclaimed rows: the first vendor's only when its search had a reason to return them.
+        ("CISCOHARDWARE", "7B22", "541519", "IRON BOW TECHNOLOGIES, LLC", ["cisco"]),
+        ("CMR WIFI", "7G21", "541519", "CISCO SYSTEMS INC", ["cisco"]),
+        ("#NAME? #NAME?", "7A21", "541519", "FLYWHEEL DATA LLC", ["cisco"]),
+        ("CLASSIFIED ROUTER REPLACEMENT", "7G21", "541519", "DISYS SOLUTIONS, INC.", ["other"]),
+        ("CRADLEPOINT E300 SERIES ENTERPRISE ROUTERS", "7B22", "334111", "ADVANCED COMPUTER CONCEPTS, INC.", ["other"]),
+        ("ROUTERS FOR THE SAN FRANCISCO FIELD OFFICE", "7G21", "541519", "", ["other"]),
+    ]
+    for desc, psc, naics, names, expected in tag_samples:
+        got = tag_vendors(desc, psc, naics, names)
         ok = got == expected
         failed += not ok
         print(f"{'ok  ' if ok else 'FAIL'} tags {got}  {desc[:60]}")
-    print(f"\n{len(_SAMPLES) + 6 - failed} of {len(_SAMPLES) + 6} samples as expected; query keywords: {', '.join(all_keywords())}")
+    total = len(_SAMPLES) + len(tag_samples)
+    print(f"\n{total - failed} of {total} samples as expected; query keywords: {', '.join(all_keywords())}")
     raise SystemExit(1 if failed else 0)

@@ -69,8 +69,12 @@ filtered, so its numbers match what was already presented.
   build stamps every award and subaward with the vendor(s) it is about
   (`vendors.tag_vendors`, the same rules as the fetch), and the menu in the
   top bar narrows every list, total and export to one vendor or to the HPE
-  group. A record no rule claims is Cisco's, because the data began as
-  Cisco's unfiltered results. An order naming two vendors shows under both.
+  group. An order naming two vendors shows under both. A record that names
+  none of the vendors (a search for a kind of equipment returns many) shows
+  under **Other / Not Named**, last in the menu, and is not counted as any
+  vendor's. The exception is the first vendor, Cisco, which keeps unclaimed
+  records its own search had a reason to return: its name run into other
+  text, Cisco itself as the seller, or a blank or unreadable description.
 - HPE-branded spend is mostly servers and storage. Those rows are kept
   (`skip_compute_only` is off) on the view that extra rows beat missing ones;
   turning it on removes about 450 transactions.

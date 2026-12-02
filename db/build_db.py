@@ -81,15 +81,17 @@ def _text(value) -> str:
 
 def _join_vendors(tag_lists) -> str:
     """Union of several rows' vendor tags as "cisco|palo_alto", in the order
-    of scripts/vendors.py."""
+    of scripts/vendors.py. An award is "other" only when none of its rows
+    names a vendor."""
     seen = {t for tags in tag_lists for t in tags}
-    return "|".join(v["key"] for v in vendors.VENDORS if v["key"] in seen)
+    return "|".join(v["key"] for v in vendors.VENDORS if v["key"] in seen) or vendors.OTHER["key"]
 
 
 def vendors_table() -> pd.DataFrame:
+    """The vendors, then the group for records that name none of them."""
     return pd.DataFrame(
         [{"key": v["key"], "label": v["label"], "group_label": v["group"], "sort_order": i}
-         for i, v in enumerate(vendors.VENDORS)]
+         for i, v in enumerate(vendors.VENDORS + [vendors.OTHER])]
     )
 
 
@@ -150,10 +152,11 @@ def load_awards() -> pd.DataFrame:
     # Which vendor(s) each transaction is about; an award carries the union
     # across its transactions. Drives the app's vendor filter.
     row_tags = [
-        vendors.tag_vendors(f"{_text(d)} {_text(b)}", _text(p), _text(n))
-        for d, b, p, n in zip(
+        vendors.tag_vendors(f"{_text(d)} {_text(b)}", _text(p), _text(n), f"{_text(r)} {_text(rp)}")
+        for d, b, p, n, r, rp in zip(
             df["transaction_description"], df["prime_award_base_transaction_description"],
-            df["product_or_service_code"], df["naics_code"])
+            df["product_or_service_code"], df["naics_code"],
+            df["recipient_name"], df["recipient_parent_name"])
     ]
     award_vendors = (
         pd.Series(row_tags, index=df.index).groupby(df["award_id_piid"]).agg(_join_vendors).rename("vendors").reset_index()
@@ -226,13 +229,20 @@ def load_subawards(awards: pd.DataFrame) -> pd.DataFrame:
         "subawardee_city_name",
         "subaward_description",
     ]
-    # The prime award's NAICS is only needed to tag the vendor; older files may lack it.
-    has_naics = "prime_award_naics_code" in pd.read_csv(SUBAWARDS_CSV, nrows=0).columns
-    df = pd.read_csv(SUBAWARDS_CSV, usecols=cols + (["prime_award_naics_code"] if has_naics else []), low_memory=False)
-    naics = df.pop("prime_award_naics_code") if has_naics else pd.Series([""] * len(df))
+    # The prime award's NAICS and the parent company names are only needed to
+    # tag the vendor; older files may lack them.
+    tag_only = [c for c in ("prime_award_naics_code", "prime_awardee_parent_name", "subawardee_parent_name")
+                if c in pd.read_csv(SUBAWARDS_CSV, nrows=0).columns]
+    df = pd.read_csv(SUBAWARDS_CSV, usecols=cols + tag_only, low_memory=False)
+    blank = pd.Series([""] * len(df))
+    naics, prime_parent, sub_parent = (df.pop(c) if c in tag_only else blank
+                                       for c in ("prime_award_naics_code", "prime_awardee_parent_name", "subawardee_parent_name"))
     df["vendors"] = [
-        "|".join(vendors.tag_vendors(f"{_text(d)} {_text(b)}", "", _text(n)))
-        for d, b, n in zip(df["subaward_description"], df["prime_award_base_transaction_description"], naics)
+        "|".join(vendors.tag_vendors(f"{_text(d)} {_text(b)}", "", _text(n),
+                                     f"{_text(pn)} {_text(pp)} {_text(sn)} {_text(sp)}"))
+        for d, b, n, pn, pp, sn, sp in zip(
+            df["subaward_description"], df["prime_award_base_transaction_description"], naics,
+            df["prime_awardee_name"], prime_parent, df["subawardee_name"], sub_parent)
     ]
     df["subaward_amount"] = pd.to_numeric(df["subaward_amount"], errors="coerce").fillna(0.0)
     df["prime_award_amount"] = pd.to_numeric(df["prime_award_amount"], errors="coerce")

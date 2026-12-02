@@ -1660,6 +1660,8 @@ VEHICLE_ORDERS = RECORDS[(RECORDS["record_type"] == "award") & (RECORDS["parent_
 # deliberately keep using the full frames, so a saved link always resolves
 # whatever the menu says.
 VENDOR_COOKIE = "qxc_vendor"
+# The group for records that name none of the vendors (scripts/vendors.py OTHER).
+OTHER_VENDOR_KEY = "other"
 
 
 def _build_vendor_filters():
@@ -1688,7 +1690,8 @@ def _vendor_all_text() -> str:
     every vendor in the data, grouped, for page copy."""
     groups = {}
     for v in VENDORS:
-        groups.setdefault(v["group_label"], []).append(v["label"])
+        if v["key"] != OTHER_VENDOR_KEY:  # not a vendor: records that name none
+            groups.setdefault(v["group_label"], []).append(v["label"])
     parts = []
     for group, labels in groups.items():
         others = [l.replace(" Networks", "") for l in labels if l != group]
@@ -1748,7 +1751,8 @@ def inject_vendor_filter():
         "vendor_filter": key,
         "vendor_filter_label": label,
         # "Network Equipment Intelligence" / "Juniper Networks Equipment Intelligence"
-        "vendor_title": "Network" if key == "all" else label.replace(" (all)", ""),
+        "vendor_title": "Network" if key == "all" else "Other-Vendor" if key == OTHER_VENDOR_KEY
+        else label.replace(" (all)", ""),
         "vendor_all_text": VENDOR_ALL_TEXT,
     }
 
